@@ -1,10 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount, onMounted } from "vue";
-import {
-  Button as VanButton,
-  Field as VanField,
-  Switch as VanSwitch,
-} from "vant";
+import { A2UISurface, useMessageProcessor, useA2UIConfig } from "a2ui-vue";
 import { command, saveMitmBackup, submitFile, type Config } from "./control";
 import { importSite, type Site } from "./backup";
 
@@ -26,12 +22,115 @@ const revision = ref(""),
   listenerError = ref(false),
   busy = ref(false);
 const rows = ref<{ path: string; body: string }[]>([]);
+const processor = useMessageProcessor();
+const surfaceId = "mitm";
+processor.processMessages([{ version: "v0.9", createSurface: { surfaceId, catalogId: useA2UIConfig().catalogId } }]);
+const model = processor.getSurface(surfaceId)!.dataModel;
+const fileInput = ref<HTMLInputElement | null>(null);
+let syncingModel = false;
+let modelSubscriptions: Array<{ unsubscribe(): void }> = [];
+function renderSurface() {
+  const children = ["status", "error", "save-error", "enabled", "target", "certificate", "private-key", "routes-heading", "routes-note"];
+  const components: Array<{ id: string; component: string; [key: string]: unknown }> = [
+    { id: "status", component: "Text", text: listenerStatus.value },
+    { id: "error", component: "Text", text: errorMessage.value },
+    { id: "save-error", component: "Text", text: saveError.value },
+    { id: "enabled", component: "CheckBox", label: "MITM", value: { path: "/enabled" } },
+    { id: "target", component: "TextField", label: "目标 IPv4", value: { path: "/target_ip" } },
+    { id: "certificate", component: "TextField", label: "证书链（PEM）", variant: "longText", value: { path: "/certificate" } },
+    { id: "private-key", component: "TextField", label: "私钥（PEM）", variant: "longText", value: { path: "/private_key" } },
+    { id: "routes-heading", component: "Text", text: "自定义接口", variant: "h3" },
+    { id: "routes-note", component: "Text", text: rows.value.length ? "为 HTTPS 请求设置 JSON 响应。" : "尚未添加接口。" },
+  ];
+  rows.value.forEach((_, i) => {
+    const path = `route-${i}`;
+    children.push(`${path}-path`, `${path}-body`, `${path}-delete`);
+    components.push(
+      { id: `${path}-path`, component: "TextField", label: "路径", value: { path: `/routes/${i}/path` } },
+      { id: `${path}-body`, component: "TextField", label: "JSON 响应", variant: "longText", value: { path: `/routes/${i}/body` } },
+      { id: `${path}-delete`, component: "Button", child: `${path}-delete-text`, action: { event: { name: "delete-route", context: { index: i } } } },
+      { id: `${path}-delete-text`, component: "Text", text: "删除接口" },
+    );
+  });
+  if (rows.value.length < 8) children.push("add-route");
+  children.push("car-heading", "car-probe", "car-probe-note", "voice", "voice-note", "backup-heading", "backup-note", "import", "export", "message");
+  components.push(
+    { id: "add-route", component: "Button", child: "add-route-text", action: { event: { name: "add-route" } } },
+    { id: "add-route-text", component: "Text", text: "添加接口" },
+    { id: "car-heading", component: "Text", text: "车机", variant: "h3" },
+    { id: "car-probe", component: "CheckBox", label: "联网检测应答", value: { path: "/car_probe" } },
+    { id: "car-probe-note", component: "Text", text: "在 sing-box 中将 connman.vn.cloud.tesla.cn 和 www.baidu.cn 解析到目标 IPv4，并确保车机 DNS 和 HTTP 流量到达该地址。此功能不提供互联网连接。" },
+    { id: "voice", component: "CheckBox", label: "恢复语音", value: { path: "/voice_restore" } },
+    { id: "voice-note", component: "Text", text: "语音令牌请求会通过 223.5.5.5 DoH 解析 TLS 域名，随后 3 秒内的新 HTTPS 连接将透传。其他连接也可能透传；出站网络需要能访问 DoH 和目标服务器。" },
+    { id: "backup-heading", component: "Text", text: "备份", variant: "h3" },
+    { id: "backup-note", component: "Text", text: "备份包含证书和私钥，请妥善保管。" },
+    { id: "import", component: "Button", child: "import-text", action: { event: { name: "import" } } },
+    { id: "import-text", component: "Text", text: "导入备份" },
+    { id: "export", component: "Button", child: "export-text", action: { event: { name: "export" } } },
+    { id: "export-text", component: "Text", text: "导出备份" },
+    { id: "message", component: "Text", text: message.value },
+    { id: "root", component: "Column", children },
+  );
+  processor.processMessages([{ version: "v0.9", updateComponents: { surfaceId, components } }]);
+}
+function syncModel(s: Site) {
+  modelSubscriptions.forEach((subscription) => subscription.unsubscribe());
+  syncingModel = true;
+  try {
+    processor.processMessages([{ version: "v0.9", updateDataModel: { surfaceId, path: "/", value: {
+      enabled: s.enabled, target_ip: s.target_ip, certificate: s.certificate, private_key: s.private_key,
+      car_probe: s.car_probe ?? false, voice_restore: s.voice_restore ?? false, routes: rows.value.map((row) => ({ ...row })),
+    } } }]);
+  } finally { syncingModel = false; }
+  const bind = <T,>(path: string, apply: (value: T) => void) => model.subscribe<T>(path, (value) => {
+    if (!syncingModel && revision.value && value !== undefined) apply(value);
+  });
+  modelSubscriptions = [
+    bind<boolean>("/enabled", (v) => { site.value.enabled = v; }),
+    bind<string>("/target_ip", (v) => { site.value.target_ip = v; }),
+    bind<string>("/certificate", (v) => { site.value.certificate = v; }),
+    bind<string>("/private_key", (v) => { site.value.private_key = v; }),
+    bind<boolean>("/car_probe", (v) => { site.value.car_probe = v; }),
+    bind<boolean>("/voice_restore", (v) => { site.value.voice_restore = v; }),
+    ...rows.value.flatMap((_, i) => [
+      bind<string>(`/routes/${i}/path`, (v) => { if (rows.value[i]) rows.value[i].path = v; }),
+      bind<string>(`/routes/${i}/body`, (v) => { if (rows.value[i]) rows.value[i].body = v; }),
+    ]),
+  ];
+}
+const unsubscribeActions = processor.onEvent(({ message: event, resolve }) => {
+  if (event.action.surfaceId !== surfaceId) return;
+  switch (event.action.name) {
+    case "add-route":
+      if (rows.value.length < 8) rows.value.push({ path: "", body: "{}" });
+      syncModel(site.value); renderSurface(); break;
+    case "delete-route": {
+      const index = Number(event.action.context.index);
+      if (Number.isInteger(index) && index >= 0 && index < rows.value.length) rows.value.splice(index, 1);
+      syncModel(site.value); renderSurface(); break;
+    }
+    case "import": fileInput.value?.click(); break;
+    case "export": void run(backup); break;
+  }
+  resolve([]);
+});
+watch([listenerStatus, errorMessage, saveError, message], () => {
+  processor.processMessages([{ version: "v0.9", updateComponents: { surfaceId, components: [
+    { id: "status", component: "Text", text: listenerStatus.value },
+    { id: "error", component: "Text", text: errorMessage.value },
+    { id: "save-error", component: "Text", text: saveError.value },
+    { id: "message", component: "Text", text: message.value },
+  ] } }]);
+});
+
 function fill(s: Site) {
   site.value = s;
   rows.value = (s.routes ?? []).map((r) => ({
     path: r.path,
     body: JSON.stringify(r.json, null, 2),
   }));
+  syncModel(s);
+  renderSurface();
 }
 function draft(): Site {
   return {
@@ -133,6 +232,9 @@ let statusTimer: ReturnType<typeof setInterval> | undefined;
 onBeforeUnmount(() => {
   clearInterval(statusTimer);
   if (revision.value) saveChanges();
+  modelSubscriptions.forEach((subscription) => subscription.unsubscribe());
+  unsubscribeActions();
+  processor.processMessages([{ version: "v0.9", deleteSurface: { surfaceId } }]);
 });
 
 async function backup() {
@@ -181,62 +283,20 @@ async function importFile(e: Event) {
     await queue;
   });
 }
+renderSurface();
 onMounted(() => {
   void run(read);
   statusTimer = setInterval(() => { void refreshListenerStatus(); }, 3000);
 });
 </script>
 <template>
-  <section>
-    <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
-    <p v-if="saveError" class="form-error" role="alert">{{ saveError }}</p>
-    <p v-if="listenerStatus" :class="{ 'form-error': listenerError }" role="status">{{ listenerStatus }}</p>
-
+  <section class="mitm-settings">
     <fieldset :disabled="busy || !revision">
-      <label>启用 MITM <VanSwitch v-model="site.enabled" :disabled="busy || !revision" /></label>
-      <VanField v-model="site.target_ip" label="目标 IPv4" />
-      <VanField
-        v-model="site.certificate"
-        type="textarea"
-        label-align="top"
-        label="证书链 PEM"
-        autosize
-      />
-      <VanField
-        v-model="site.private_key"
-        type="textarea"
-        label-align="top"
-        label="私钥 PEM"
-        autosize
-      />
-      <h3>HTTPS 自定义接口</h3>
-      <div v-for="(row, i) in rows" :key="i">
-        <VanField v-model="row.path" label="路径" /><VanField
-          v-model="row.body"
-          label="响应 JSON"
-          type="textarea"
-          label-align="top"
-          autosize
-        /><VanButton @click="rows.splice(i, 1)">删除接口</VanButton>
-      </div>
-      <VanButton
-        :disabled="rows.length >= 8"
-        @click="rows.push({ path: '', body: '{}' })"
-        >添加接口</VanButton
-      >
-      <h3>车机功能</h3>
-      <label>联网检测应答 <VanSwitch v-model="site.car_probe" :disabled="busy || !revision" /></label>
-      <p>在 sing-box 配置中将 connman.vn.cloud.tesla.cn 和 www.baidu.cn 解析到目标 IPv4，并确保车机 DNS 和 HTTP 流量到达该地址。此功能不会提供互联网连接。</p>
-      <label>恢复语音 <VanSwitch v-model="site.voice_restore" :disabled="busy || !revision" /></label>
-      <p>语音令牌请求触发后，通过 223.5.5.5 的 DoH 解析请求的 TLS 域名；3 秒内的新 HTTPS 连接将透传到解析结果。期间其他连接也可能透传；出站网络需能访问 DoH 和真实服务器。</p>
-      <h3>MITM 备份</h3>
-      <label
-        >导入备份<input
-          type="file"
-          @change="importFile"
-      /></label>
-      <VanButton @click="run(backup)">导出备份</VanButton>
+      <A2UISurface :surface-id="surfaceId" />
+      <input ref="fileInput" type="file" hidden @change="importFile" />
     </fieldset>
-    <p v-if="message" role="status">{{ message }}</p>
   </section>
 </template>
+<style scoped>
+.mitm-settings { background: transparent; padding: 0; }
+</style>

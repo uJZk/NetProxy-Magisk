@@ -343,6 +343,7 @@ func TailLines(path string, lines int) ([]byte, error) {
 			return nil, err
 		}
 		found = true
+		remaining -= int64(len(content))
 		if truncated {
 			if offset := strings.IndexByte(string(content), '\n'); offset >= 0 {
 				content = content[offset+1:]
@@ -350,16 +351,22 @@ func TailLines(path string, lines int) ([]byte, error) {
 				content = nil
 			}
 		}
-		remaining -= int64(len(content))
 		parts = append([][]byte{content}, parts...)
+		if truncated {
+			break
+		}
 	}
 	if !found {
 		return nil, nil
 	}
 	content := strings.ReplaceAll(string(join(parts)), "\r\n", "\n")
 	items := strings.Split(content, "\n")
-	if len(items) > lines+1 {
-		items = items[len(items)-lines-1:]
+	end := len(items)
+	if end > 0 && items[end-1] == "" {
+		end--
+	}
+	if end > lines {
+		items = items[end-lines:]
 	}
 	return []byte(strings.Join(items, "\n")), nil
 }
