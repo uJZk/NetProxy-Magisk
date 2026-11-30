@@ -286,12 +286,13 @@ func UpdateRawConfig(ctx context.Context, o Options, force bool) (rawconfig.Resu
 }
 func updateRawLocked(ctx context.Context, o Options, force bool) (output rawconfig.Result, failure error) {
 	defer func() {
-		level, result, message := "INFO", "success", "配置更新完成"
+		level, result, message, code := "INFO", "success", "配置更新完成", ""
 		if failure != nil {
-			level, result, message = "ERROR", "failed", "配置更新失败"
+			code, message = operationFailure(failure)
+			level, result, message = "ERROR", "failed", "配置更新失败："+message
 		}
 		if o.LogDir != "" {
-			_ = logfile.AppendEntry(filepath.Join(o.LogDir, "config.log"), logfile.Entry{Level: level, Component: "config", Event: "raw.update", Result: result, Message: message})
+			_ = logfile.AppendEntry(filepath.Join(o.LogDir, "config.log"), logfile.Entry{Level: level, Component: "config", Event: "raw.update", Result: result, ErrorCode: code, Message: message})
 		}
 	}()
 

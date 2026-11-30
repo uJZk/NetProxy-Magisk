@@ -4,4 +4,3 @@ declare module '*.vue' {
   const component: DefineComponent
   export default component
 }
-declare module '@varlet/ui/es/alert/style/index.mjs'

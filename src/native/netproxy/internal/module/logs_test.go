@@ -200,7 +200,7 @@ func TestExportLogsIncludesRuntimeConfigAndRedactsSecrets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(logDir, "service.log"), []byte("Authorization: Bearer secret-bearer\npayload={\"uuid\":\"secret-log-uuid\",\"auth_str\":\"secret-log-auth\"}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"service", "core"} {
+	for _, kind := range []string{"service", "core", "mitm", "config"} {
 		path, err := LogFile(Options{LogDir: logDir}, kind)
 		if err != nil {
 			t.Fatal(err)
@@ -347,8 +347,8 @@ func TestExportLogsIncludesRuntimeConfigAndRedactsSecrets(t *testing.T) {
 	if !seenReadme {
 		t.Fatal("诊断包未包含 README.txt")
 	}
-	if seenBackups != 2*logfile.BackupCount {
-		t.Fatalf("诊断包未包含全部模块和核心备份: %d", seenBackups)
+	if seenBackups != 4*logfile.BackupCount {
+		t.Fatalf("诊断包未包含全部日志备份: %d", seenBackups)
 	}
 }
 
@@ -373,7 +373,7 @@ func TestReadLogRedactsURLsForAllLogKinds(t *testing.T) {
 	if err := os.MkdirAll(logDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"service", "core"} {
+	for _, kind := range []string{"service", "core", "mitm", "config"} {
 		path, err := LogFile(Options{LogDir: logDir}, kind)
 		if err != nil {
 			t.Fatal(err)
@@ -437,5 +437,22 @@ func TestReadLogKeepsCoreOutsideNativeEntryContract(t *testing.T) {
 	}
 	if snapshot.Content != content {
 		t.Fatalf("内核日志文本异常: %q", snapshot.Content)
+	}
+}
+
+func TestReadLogReturnsStructuredEntriesForConfigAndMITM(t *testing.T) {
+	logDir := t.TempDir()
+	for _, kind := range []string{"config", "mitm"} {
+		path, err := LogFile(Options{LogDir: logDir}, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := logfile.AppendEntry(path, logfile.Entry{Level: "ERROR", Component: kind, Event: "update", Result: "failed", ErrorCode: "operation.failed", Message: "failed"}); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := ReadLog(Options{LogDir: logDir}, kind, 20)
+		if err != nil || len(snapshot.Entries) != 1 || snapshot.Entries[0].ErrorCode != "operation.failed" {
+			t.Fatalf("%s: %+v %v", kind, snapshot, err)
+		}
 	}
 }

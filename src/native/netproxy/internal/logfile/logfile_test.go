@@ -248,3 +248,28 @@ func TestFormatEntryRedactsAndBoundsMessageBeforeWrite(t *testing.T) {
 		t.Fatalf("错误码或消息限长异常: %s", line)
 	}
 }
+
+func TestTailLinesWithoutFinalNewline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "service.log")
+	if err := os.WriteFile(path, []byte("one\ntwo\nthree"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := TailLines(path, 2)
+	if err != nil || string(got) != "two\nthree" {
+		t.Fatalf("tail = %q, %v", got, err)
+	}
+}
+
+func TestTailLinesDoesNotReadOlderBackupsPastByteLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "service.log")
+	if err := os.WriteFile(path+".1", []byte("old\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(bytes.Repeat([]byte("x"), int(MaxReadBytes)+10), []byte("\nlatest\n")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := TailLines(path, 10)
+	if err != nil || string(got) != "latest\n" {
+		t.Fatalf("tail = %q, %v", got, err)
+	}
+}

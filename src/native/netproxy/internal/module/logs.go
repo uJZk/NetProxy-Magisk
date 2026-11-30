@@ -60,7 +60,7 @@ func ReadLog(options Options, kind string, lines int) (LogSnapshot, error) {
 	}
 	redacted := logfile.RedactText(string(content))
 	snapshot := LogSnapshot{Kind: kind, Content: redacted, Entries: []logfile.Entry{}}
-	if kind == "service" {
+	if kind != "core" {
 		snapshot.Entries = logfile.ParseEntries(redacted)
 	}
 	return snapshot, nil
@@ -122,7 +122,7 @@ func ExportDiagnostics(options Options, output io.Writer) (err error) {
 	tarWriter := tar.NewWriter(archive)
 	defer func() { err = errors.Join(err, tarWriter.Close(), archive.Close()) }()
 	files := make([]archiveFile, 0)
-	for _, kind := range []string{"service", "core"} {
+	for _, kind := range []string{"service", "core", "mitm", "config"} {
 		path, _ := LogFile(options, kind)
 		for index := logfile.BackupCount; index >= 1; index-- {
 			backup := fmt.Sprintf("%s.%d", path, index)
