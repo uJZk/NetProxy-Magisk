@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,20 @@ func TestVoiceTriggerRelayAndRoutePrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener := &voiceListener{Listener: server, ctx: ctx, upstream: upstream.Addr().String(), active: make(map[net.Conn]struct{})}
+	listener := &voiceListener{Listener: server, ctx: ctx, active: make(map[net.Conn]struct{}),
+		resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host != "example.test" {
+				t.Errorf("SNI %q", host)
+			}
+			return []netip.Addr{netip.MustParseAddr("192.2.0.1")}, nil
+		},
+		dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address != "192.2.0.1:443" {
+				t.Errorf("unexpected relay destination %q", address)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, upstream.Addr().String())
+		},
+	}
 	handler, err := NewHandler([]Route{{Path: "/custom", JSON: json.RawMessage(`{"ok":true}`)}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +81,7 @@ func TestVoiceTriggerRelayAndRoutePrecedence(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- serveListener(ctx, listener, pair, handler) }()
-	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, ForceAttemptHTTP2: true}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "example.test"}, ForceAttemptHTTP2: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
 	response, err := client.Get("https://" + server.Addr().String() + "/mothership/vehicles/vin/jwt_token/custom")
@@ -126,17 +140,148 @@ func TestProbeWireHeaderAndClose(t *testing.T) {
 	}
 }
 
-func TestVoiceUpstreamValidation(t *testing.T) {
-	s := DefaultSettings()
-	s.VoiceRestore = true
-	for _, ip := range []string{"", "192.2.0.1", "127.0.0.1", "::1", "0.0.0.0"} {
-		s.VoiceUpstream = ip
-		if s.Validate() == nil {
-			t.Fatalf("accepted upstream %q", ip)
+func TestConfiguredCarServices(t *testing.T) {
+	upstream, err := net.Listen("tcp4", "127.0.0.91:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "upstream") }))
+	real.Listener = upstream
+	real.StartTLS()
+	defer real.Close()
+	cert, key, err := NewSelfSignedCertificate("example.test", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := ParseCertificate("example.test", cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewHandler(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan string, 10)
+	handler.OnCarEvent = func(event, result, _ string) { events <- event + ":" + result }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- serveConfiguredReady(ctx, "127.0.0.90:443", pair, handler, Settings{CarProbe: true, VoiceRestore: true}, func() { close(ready) },
+			func(_ context.Context, host string) ([]netip.Addr, error) {
+				if host != "example.test" {
+					t.Errorf("SNI %q", host)
+				}
+				return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
+			},
+			func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, upstream.Addr().String())
+			})
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("listeners not ready")
+	}
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(7 * time.Second):
+			t.Error("listeners did not stop")
+		}
+	})
+	conn, err := net.Dial("tcp4", "127.0.0.90:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = io.WriteString(conn, "GET /online/status.html HTTP/1.1\r\nHost: connman.vn.cloud.tesla.cn\r\nConnection: close\r\n\r\n")
+	response, err := io.ReadAll(conn)
+	_ = conn.Close()
+	if err != nil || !strings.Contains(string(response), "X-ConnMan-Status: online") {
+		t.Fatalf("probe response %q: %v", response, err)
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "example.test"}, ForceAttemptHTTP2: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	_, err = client.Post("https://127.0.0.90/mothership/vehicles/test-vin/jwt_token", "text/plain", strings.NewReader("request"))
+	if err == nil {
+		t.Fatal("token trigger did not close connection")
+	}
+	resp, err := client.Get("https://127.0.0.90/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || string(body) != "upstream" {
+		t.Fatalf("relay response %q: %v", body, err)
+	}
+	for _, expected := range []string{"car.probe:success", "voice.trigger:success", "voice.connect:success"} {
+		select {
+		case event := <-events:
+			if event != expected {
+				t.Fatalf("got event %q, want %q", event, expected)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("missing event %s", expected)
 		}
 	}
-	s.VoiceUpstream = "203.0.113.5"
-	if err := s.Validate(); err != nil {
+}
+
+func TestVoiceReportsUpstreamFailure(t *testing.T) {
+	unused, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
 		t.Fatal(err)
+	}
+	address := unused.Addr().String()
+	unused.Close()
+	client, peer := net.Pipe()
+	defer peer.Close()
+	events := make(chan string, 1)
+	listener := &voiceListener{ctx: t.Context(), active: map[net.Conn]struct{}{client: {}},
+		resolve: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
+		},
+		dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, address)
+		}, onEvent: func(event, result, _ string) { events <- event + ":" + result }}
+	listener.wg.Add(1)
+	listener.relay(client, "example.test")
+	select {
+	case event := <-events:
+		if event != "voice.connect:failed" {
+			t.Fatalf("unexpected event %s", event)
+		}
+	default:
+		t.Fatal("connection failure was not reported")
+	}
+}
+
+func TestVoiceTriggerRequiresSNI(t *testing.T) {
+	events := make(chan string, 1)
+	listener := &voiceListener{onEvent: func(event, result, _ string) { events <- event + ":" + result }}
+	req := httptest.NewRequest("POST", "https://example.test/mothership/vehicles/vin/jwt_token", nil)
+	req.TLS = &tls.ConnectionState{}
+	w := httptest.NewRecorder()
+	listener.trigger(w, req)
+	if w.Code != 502 || !listener.until.IsZero() || <-events != "voice.sni:failed" {
+		t.Fatalf("missing SNI not rejected: %d", w.Code)
+	}
+}
+
+func TestVoiceSettingsAcceptLegacyAndEmptyAddress(t *testing.T) {
+	for _, legacy := range []string{"", "192.2.0.1", "not-an-address", "203.0.113.5"} {
+		settings := DefaultSettings()
+		settings.VoiceRestore, settings.VoiceUpstream = true, legacy
+		if err := settings.Validate(); err != nil {
+			t.Fatalf("legacy address %q blocked automatic mode: %v", legacy, err)
+		}
 	}
 }

@@ -22,6 +22,8 @@ const revision = ref(""),
   message = ref(""),
   errorMessage = ref(""),
   saveError = ref(""),
+  listenerStatus = ref(""),
+  listenerError = ref(false),
   busy = ref(false);
 const rows = ref<{ path: string; body: string }[]>([]);
 function fill(s: Site) {
@@ -48,8 +50,26 @@ function showSaved(data: Config) {
   fill({ ...s, target_ip: s.target_ip || "192.2.0.1" });
   persisted = JSON.stringify(draft());
   revision.value = data.revision;
-  const status = JSON.parse(data.status);
-  errorMessage.value = status.state === "error" ? status.message : "";
+  showStatus(data.status);
+}
+function showStatus(raw: string) {
+  const status = JSON.parse(raw) as { state?: string; message?: string };
+  listenerError.value = status.state === "error";
+  listenerStatus.value = status.message || "后台状态暂不可用";
+}
+let statusReading = false;
+async function refreshListenerStatus() {
+  if (statusReading || !revision.value) return;
+  statusReading = true;
+  try {
+    const data = await command<Config>("config", "read", "mitm");
+    showStatus(data.status);
+  } catch {
+    listenerStatus.value = "后台状态暂不可用";
+    listenerError.value = false;
+  } finally {
+    statusReading = false;
+  }
 }
 function readSettings() {
   return command<Config>("config", "read", "--include-private", "mitm");
@@ -109,7 +129,11 @@ watch([site, rows], () => {
   clearTimeout(timer);
   timer = setTimeout(saveChanges, 450);
 }, { deep: true, flush: "sync" });
-onBeforeUnmount(() => { if (revision.value) saveChanges(); });
+let statusTimer: ReturnType<typeof setInterval> | undefined;
+onBeforeUnmount(() => {
+  clearInterval(statusTimer);
+  if (revision.value) saveChanges();
+});
 
 async function backup() {
   await flush();
@@ -157,12 +181,16 @@ async function importFile(e: Event) {
     await queue;
   });
 }
-onMounted(() => run(read));
+onMounted(() => {
+  void run(read);
+  statusTimer = setInterval(() => { void refreshListenerStatus(); }, 3000);
+});
 </script>
 <template>
   <section>
     <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
     <p v-if="saveError" class="form-error" role="alert">{{ saveError }}</p>
+    <p v-if="listenerStatus" :class="{ 'form-error': listenerError }" role="status">{{ listenerStatus }}</p>
 
     <fieldset :disabled="busy || !revision">
       <label>启用 MITM <VanSwitch v-model="site.enabled" :disabled="busy || !revision" /></label>
@@ -200,8 +228,7 @@ onMounted(() => run(read));
       <label>联网检测应答 <VanSwitch v-model="site.car_probe" :disabled="busy || !revision" /></label>
       <p>在 sing-box 配置中将 connman.vn.cloud.tesla.cn 和 www.baidu.cn 解析到目标 IPv4，并确保车机 DNS 和 HTTP 流量到达该地址。此功能不会提供互联网连接。</p>
       <label>恢复语音 <VanSwitch v-model="site.voice_restore" :disabled="busy || !revision" /></label>
-      <VanField v-model="site.voice_upstream" label="真实服务器 IPv4" placeholder="输入未重定向的服务器地址" />
-      <p>语音令牌请求触发后，3 秒内的新 HTTPS 连接将透传到此地址；期间其他连接也可能透传。真实地址需要随服务器变化更新，出站流量须能访问该地址。</p>
+      <p>语音令牌请求触发后，通过 223.5.5.5 的 DoH 解析请求的 TLS 域名；3 秒内的新 HTTPS 连接将透传到解析结果。期间其他连接也可能透传；出站网络需能访问 DoH 和真实服务器。</p>
       <h3>MITM 备份</h3>
       <label
         >导入备份<input

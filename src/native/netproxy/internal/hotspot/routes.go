@@ -27,10 +27,11 @@ type compiledRoute struct {
 
 // Handler is immutable after construction and is safe for concurrent requests.
 type Handler struct {
-	routes  []compiledRoute
-	status  func() any
-	OnMatch func(string)
-	OnVoice func(http.ResponseWriter, *http.Request)
+	routes     []compiledRoute
+	status     func() any
+	OnMatch    func(string)
+	OnVoice    func(http.ResponseWriter, *http.Request)
+	OnCarEvent func(event, result, message string)
 }
 
 func normalizePath(path string) string {

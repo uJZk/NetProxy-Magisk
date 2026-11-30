@@ -356,6 +356,16 @@ func runHotspotHostWith(ctx context.Context, options moduleapp.Options, wake <-c
 		handler.OnMatch = func(path string) {
 			_ = logfile.AppendEntry(filepath.Join(options.LogDir, "mitm.log"), logfile.Entry{Level: "INFO", Component: "https", Event: "route.match", Result: "success", Message: path})
 		}
+		handler.OnCarEvent = func(event, result, message string) {
+			if options.LogDir == "" {
+				return
+			}
+			level := "INFO"
+			if result != "success" {
+				level = "WARN"
+			}
+			_ = logfile.AppendEntry(filepath.Join(options.LogDir, "mitm.log"), logfile.Entry{Level: level, Component: "car", Event: event, Result: result, Message: message})
+		}
 		cert, err := hotspotCertificate(dir, s)
 		if err != nil {
 			failed(err)

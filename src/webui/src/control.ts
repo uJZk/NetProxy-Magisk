@@ -53,21 +53,31 @@ export async function submitFile<T = unknown>(args: string[], content: string) {
   });
 }
 
-export async function saveMitmBackup(content: string): Promise<string> {
+async function saveDownload(content: string, name: string): Promise<string> {
   return withTempFile(content, async (path) => {
     const result = await shell(`umask 077
 mkdir -p /sdcard/Download || exit 1
 dir=$(mktemp -d /sdcard/Download/netproxy-XXXXXXXX) || exit 1
-if cp ${quote(path)} "$dir/.partial" && mv "$dir/.partial" "$dir/netproxy-mitm.json"; then
-  printf '%s' "$dir/netproxy-mitm.json"
+if cp ${quote(path)} "$dir/.partial" && mv "$dir/.partial" "$dir/${name}"; then
+  printf '%s' "$dir/${name}"
 else
   rm -f "$dir/.partial"
   rmdir "$dir"
   exit 1
 fi`);
-    if (result.code) throw Error("无法写入备份到下载目录");
+    if (result.code) throw Error("无法写入文件到下载目录");
     return result.out.trim();
   });
+}
+
+export function saveMitmBackup(content: string): Promise<string> {
+  return saveDownload(content, "netproxy-mitm.json");
+}
+
+export function saveLog(content: string, kind: string): Promise<string> {
+  if (!["core", "service", "config", "mitm"].includes(kind))
+    throw Error("未知日志类型");
+  return saveDownload(content, `netproxy-${kind}.log`);
 }
 
 export type Config = { content: string; revision: string; status: string };

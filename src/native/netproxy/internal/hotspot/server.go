@@ -83,9 +83,13 @@ func ServeConfiguredReady(ctx context.Context, address string, certificate tls.C
 	if handler == nil || len(certificate.Certificate) == 0 || certificate.PrivateKey == nil {
 		return errors.New("HTTPS 站点缺少处理器或证书")
 	}
+	return serveConfiguredReady(ctx, address, certificate, handler, settings, ready, resolveVoiceHost, (&net.Dialer{}).DialContext)
+}
+
+func serveConfiguredReady(ctx context.Context, address string, certificate tls.Certificate, handler *Handler, settings Settings, ready func(), resolve func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return serveCarReady(ctx, address, settings, handler, func() (net.Listener, error) {
+	return serveCarReady(ctx, address, settings, handler, resolve, dial, func() (net.Listener, error) {
 		return net.Listen("tcp", address)
 	}, func(listener net.Listener) error {
 		return serveListener(ctx, listener, certificate, handler)

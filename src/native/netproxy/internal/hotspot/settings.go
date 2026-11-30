@@ -51,12 +51,6 @@ func (s Settings) Validate() error {
 	} else if !validDomain(domain) {
 		return errors.New("站点域名无效")
 	}
-	if s.VoiceRestore {
-		upstream, err := netip.ParseAddr(s.VoiceUpstream)
-		if err != nil || !upstream.Is4() || upstream.IsUnspecified() || upstream.IsLoopback() || upstream.IsMulticast() || s.VoiceUpstream == s.TargetIP || s.VoiceUpstream == DefaultSiteAddress {
-			return errors.New("恢复语音需要与目标地址不同的真实服务器 IPv4 地址")
-		}
-	}
 	if _, err := NewHandler(s.Routes, nil); err != nil {
 		return err
 	}

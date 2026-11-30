@@ -9,7 +9,7 @@ import {
 } from "vant";
 import { Alert as VarAlert } from "@varlet/ui";
 import { JSONUIProvider, Renderer } from "@json-render/vue";
-import { command, submitFile, type Config } from "./control";
+import { command, saveLog, submitFile, type Config } from "./control";
 import Mitm from "./Mitm.vue";
 const current = ref(location.hash === "#mitm" ? "MITM" : "");
 const panel = ref(""),
@@ -97,6 +97,12 @@ async function logs() {
     logKind.value,
   );
   logText.value = data.content || "暂无日志";
+}
+async function exportLog() {
+  const data = await command<{ content: string }>("logs", "show", logKind.value);
+  logText.value = data.content || "暂无日志";
+  const path = await saveLog(data.content, logKind.value);
+  message.value = `日志已保存到 ${path}`;
 }
 function open(name: string) {
   message.value = "";
@@ -298,6 +304,8 @@ onMounted(() => run(refresh));
           </select></label
         >
         <VanButton @click="run(logs)">刷新日志</VanButton>
+        <VanButton @click="run(exportLog)">保存日志到本地</VanButton>
+        <p>保存所选日志最新 200 行。</p>
       </fieldset>
       <pre>{{ logText }}</pre>
     </section>
