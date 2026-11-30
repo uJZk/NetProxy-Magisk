@@ -141,13 +141,7 @@ func TestProbeWireHeaderAndClose(t *testing.T) {
 }
 
 func TestConfiguredCarServices(t *testing.T) {
-	upstream, err := net.Listen("tcp4", "127.0.0.91:443")
-	if err != nil {
-		t.Fatal(err)
-	}
-	real := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "upstream") }))
-	real.Listener = upstream
-	real.StartTLS()
+	real := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "upstream") }))
 	defer real.Close()
 	cert, key, err := NewSelfSignedCertificate("example.test", time.Now())
 	if err != nil {
@@ -166,8 +160,9 @@ func TestConfiguredCarServices(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ready, done := make(chan struct{}), make(chan error, 1)
+	var tlsAddress, probeAddress string
 	go func() {
-		done <- serveConfiguredReady(ctx, "127.0.0.90:443", pair, handler, Settings{CarProbe: true, VoiceRestore: true}, func() { close(ready) },
+		done <- serveConfiguredReady(ctx, "127.0.0.1:0", pair, handler, Settings{CarProbe: true, VoiceRestore: true}, func() { close(ready) },
 			func(_ context.Context, host string) ([]netip.Addr, error) {
 				if host != "example.test" {
 					t.Errorf("SNI %q", host)
@@ -175,7 +170,21 @@ func TestConfiguredCarServices(t *testing.T) {
 				return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
 			},
 			func(ctx context.Context, network, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, network, upstream.Addr().String())
+				return (&net.Dialer{}).DialContext(ctx, network, real.Listener.Addr().String())
+			},
+			func(network, address string) (net.Listener, error) {
+				listener, err := net.Listen(network, "127.0.0.1:0")
+				if err == nil {
+					switch address {
+					case "127.0.0.1:0":
+						tlsAddress = listener.Addr().String()
+					case "127.0.0.1:80":
+						probeAddress = listener.Addr().String()
+					default:
+						t.Errorf("unexpected listen address %s", address)
+					}
+				}
+				return listener, err
 			})
 	}()
 	select {
@@ -196,7 +205,7 @@ func TestConfiguredCarServices(t *testing.T) {
 			t.Error("listeners did not stop")
 		}
 	})
-	conn, err := net.Dial("tcp4", "127.0.0.90:80")
+	conn, err := net.Dial("tcp4", probeAddress)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,11 +219,11 @@ func TestConfiguredCarServices(t *testing.T) {
 	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "example.test"}, ForceAttemptHTTP2: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
-	_, err = client.Post("https://127.0.0.90/mothership/vehicles/test-vin/jwt_token", "text/plain", strings.NewReader("request"))
+	_, err = client.Post("https://"+tlsAddress+"/mothership/vehicles/test-vin/jwt_token", "text/plain", strings.NewReader("request"))
 	if err == nil {
 		t.Fatal("token trigger did not close connection")
 	}
-	resp, err := client.Get("https://127.0.0.90/")
+	resp, err := client.Get("https://" + tlsAddress + "/")
 	if err != nil {
 		t.Fatal(err)
 	}

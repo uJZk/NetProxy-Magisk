@@ -159,7 +159,7 @@ func serveProbe(w http.ResponseWriter, r *http.Request, onEvent func(string, str
 }
 
 // serveCarReady 在所有启用的端口完成绑定后报告就绪。
-func serveCarReady(ctx context.Context, address string, settings Settings, handler *Handler, resolve func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), listenTLS func() (net.Listener, error), serveTLS func(net.Listener) error, ready func()) error {
+func serveCarReady(ctx context.Context, address string, settings Settings, handler *Handler, resolve func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), listen func(string, string) (net.Listener, error), listenTLS func() (net.Listener, error), serveTLS func(net.Listener) error, ready func()) error {
 	ctx, cancel := context.WithCancel(ctx)
 	listener, err := listenTLS()
 	if err != nil {
@@ -174,7 +174,7 @@ func serveCarReady(ctx context.Context, address string, settings Settings, handl
 		if splitErr != nil {
 			return splitErr
 		}
-		probe, err = net.Listen("tcp", net.JoinHostPort(host, "80"))
+		probe, err = listen("tcp", net.JoinHostPort(host, "80"))
 		if err != nil {
 			return errors.Join(errors.New("车机联网检测 HTTP 监听失败"), err)
 		}
