@@ -30,6 +30,7 @@ type Handler struct {
 	routes  []compiledRoute
 	status  func() any
 	OnMatch func(string)
+	OnVoice func(http.ResponseWriter, *http.Request)
 }
 
 func normalizePath(path string) string {
@@ -109,6 +110,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if (best == nil || len(route.path) > len(best.path)) && containsSegments(path, route.path) {
 				best = route
 			}
+		}
+		if best == nil && h.OnVoice != nil && isVoicePath(path) {
+			h.OnVoice(w, r)
+			return
 		}
 		if best == nil {
 			http.NotFound(w, r)

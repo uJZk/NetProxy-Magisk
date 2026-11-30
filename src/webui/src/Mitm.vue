@@ -11,6 +11,9 @@ import { importSite, type Site } from "./backup";
 const site = ref<Site>({
   enabled: false,
   target_ip: "192.2.0.1",
+  car_probe: false,
+  voice_restore: false,
+  voice_upstream: "",
   certificate: "",
   private_key: "",
   routes: [],
@@ -32,6 +35,9 @@ function draft(): Site {
   return {
     enabled: site.value.enabled,
     target_ip: site.value.target_ip,
+    car_probe: site.value.car_probe ?? false,
+    voice_restore: site.value.voice_restore ?? false,
+    voice_upstream: site.value.voice_upstream ?? "",
     certificate: site.value.certificate,
     private_key: site.value.private_key,
     routes: rows.value.map((r) => ({ path: r.path, json: JSON.parse(r.body) })),
@@ -112,6 +118,9 @@ async function backup() {
   const mitm: Site = {
     enabled: s.enabled,
     target_ip: s.target_ip || "192.2.0.1",
+    car_probe: s.car_probe ?? false,
+    voice_restore: s.voice_restore ?? false,
+    voice_upstream: s.voice_upstream ?? "",
     certificate: s.certificate,
     private_key: s.private_key,
     routes: s.routes ?? [],
@@ -156,7 +165,7 @@ onMounted(() => run(read));
     <p v-if="saveError" class="form-error" role="alert">{{ saveError }}</p>
 
     <fieldset :disabled="busy || !revision">
-      <label>启用 MITM <VanSwitch v-model="site.enabled" /></label>
+      <label>启用 MITM <VanSwitch v-model="site.enabled" :disabled="busy || !revision" /></label>
       <VanField v-model="site.target_ip" label="目标 IPv4" />
       <VanField
         v-model="site.certificate"
@@ -187,6 +196,12 @@ onMounted(() => run(read));
         @click="rows.push({ path: '', body: '{}' })"
         >添加接口</VanButton
       >
+      <h3>车机功能</h3>
+      <label>联网检测应答 <VanSwitch v-model="site.car_probe" :disabled="busy || !revision" /></label>
+      <p>在 sing-box 配置中将 connman.vn.cloud.tesla.cn 和 www.baidu.cn 解析到目标 IPv4，并确保车机 DNS 和 HTTP 流量到达该地址。此功能不会提供互联网连接。</p>
+      <label>恢复语音 <VanSwitch v-model="site.voice_restore" :disabled="busy || !revision" /></label>
+      <VanField v-model="site.voice_upstream" label="真实服务器 IPv4" placeholder="输入未重定向的服务器地址" />
+      <p>语音令牌请求触发后，3 秒内的新 HTTPS 连接将透传到此地址；期间其他连接也可能透传。真实地址需要随服务器变化更新，出站流量须能访问该地址。</p>
       <h3>MITM 备份</h3>
       <label
         >导入备份<input

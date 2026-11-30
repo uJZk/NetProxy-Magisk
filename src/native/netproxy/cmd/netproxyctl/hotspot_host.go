@@ -382,7 +382,11 @@ func runHotspotHostWith(ctx context.Context, options moduleapp.Options, wake <-c
 		siteReady := ready
 		status("starting", "正在启动 MITM HTTPS 服务")
 		go func() {
-			siteDone <- deps.serve(siteCtx, net.JoinHostPort(next.SiteIP(), "443"), cert, handler, func() { siteReady <- struct{}{} })
+			if s.CarProbe || s.VoiceRestore {
+				siteDone <- hotspot.ServeConfiguredReady(siteCtx, net.JoinHostPort(next.SiteIP(), "443"), cert, handler, s, func() { siteReady <- struct{}{} })
+			} else {
+				siteDone <- deps.serve(siteCtx, net.JoinHostPort(next.SiteIP(), "443"), cert, handler, func() { siteReady <- struct{}{} })
+			}
 		}()
 	}
 }

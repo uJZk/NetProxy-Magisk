@@ -4,6 +4,9 @@ export type Route = { path: string; json: unknown };
 export interface Site {
   enabled: boolean;
   target_ip: string;
+  car_probe?: boolean;
+  voice_restore?: boolean;
+  voice_upstream?: string;
   certificate: string;
   private_key: string;
   routes: Route[];
@@ -16,6 +19,11 @@ function record(value: unknown): Record<string, unknown> {
 }
 function string(value: unknown) {
   if (typeof value !== "string") throw Error("备份字段应为文本");
+  return value;
+}
+function optionalBoolean(value: unknown, fallback?: boolean): boolean {
+  if (value === undefined) return fallback ?? false;
+  if (typeof value !== "boolean") throw Error("备份开关应为布尔值");
   return value;
 }
 function routes(input: unknown, esp: boolean): Route[] {
@@ -52,6 +60,9 @@ export function importSite(
     return {
       site: {
         enabled: site.enabled,
+        car_probe: optionalBoolean(site.car_probe, current.car_probe),
+        voice_restore: optionalBoolean(site.voice_restore, current.voice_restore),
+        voice_upstream: site.voice_upstream === undefined ? (current.voice_upstream ?? "") : string(site.voice_upstream),
         target_ip: string(site.target_ip ?? "192.2.0.1"),
         certificate: string(site.certificate),
         private_key: string(site.private_key),
