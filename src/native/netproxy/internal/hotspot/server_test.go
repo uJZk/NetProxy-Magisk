@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,5 +59,49 @@ func TestHTTP2SiteAndShutdown(t *testing.T) {
 		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("server did not stop")
+	}
+}
+
+func TestSiteReportsTLSHandshakeFailure(t *testing.T) {
+	cert, key, err := NewSelfSignedCertificate("example.test", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := ParseCertificate("example.test", cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewHandler(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errorsSeen := make(chan string, 1)
+	handler.OnTLSFailure = func(message string) { errorsSeen <- message }
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- serveListener(ctx, listener, pair, handler) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = conn.Write([]byte("GET / HTTP/1.0\r\n\r\n"))
+	_ = conn.Close()
+	select {
+	case message := <-errorsSeen:
+		if !strings.Contains(message, "127.0.0.1") || !strings.Contains(message, "HTTPS") {
+			t.Fatalf("missing handshake detail %q", message)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("handshake error was not logged")
 	}
 }

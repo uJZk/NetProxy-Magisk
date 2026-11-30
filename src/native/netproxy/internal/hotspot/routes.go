@@ -9,8 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
+	"time"
 )
 
 // Route maps a path segment sequence to a fixed JSON response.
@@ -25,13 +28,22 @@ type compiledRoute struct {
 	checksum string
 }
 
+// RequestInfo 仅记录脱敏后的请求元数据，不包含请求体、查询参数和车架号。
+type RequestInfo struct {
+	Method, Protocol, Path, Route, Peer, ServerName string
+	Status, ResponseBytes                           int
+	Duration                                        time.Duration
+}
+
 // Handler is immutable after construction and is safe for concurrent requests.
 type Handler struct {
-	routes     []compiledRoute
-	status     func() any
-	OnMatch    func(string)
-	OnVoice    func(http.ResponseWriter, *http.Request)
-	OnCarEvent func(event, result, message string)
+	routes       []compiledRoute
+	status       func() any
+	OnMatch      func(string)
+	OnVoice      func(http.ResponseWriter, *http.Request)
+	OnCarEvent   func(event, result, message string)
+	OnRequest    func(RequestInfo)
+	OnTLSFailure func(string)
 }
 
 func normalizePath(path string) string {
@@ -73,6 +85,17 @@ func NewHandler(routes []Route, status func() any) (*Handler, error) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.ToLower(normalizePath(r.URL.Path))
+	started := time.Now()
+	info := RequestInfo{Method: diagnosticMethod(r.Method), Protocol: r.Proto, Path: diagnosticPath(path), Route: "内置", Peer: diagnosticPeer(r.RemoteAddr), Status: http.StatusOK, ResponseBytes: -1}
+	if r.TLS != nil && validDomain(strings.ToLower(r.TLS.ServerName)) {
+		info.ServerName = diagnosticHost(strings.ToLower(r.TLS.ServerName))
+	}
+	defer func() {
+		if h.OnRequest != nil {
+			info.Duration = time.Since(started)
+			h.OnRequest(info)
+		}
+	}()
 	switch path {
 	case "/":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -90,10 +113,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/echo":
 		body, err := io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))
 		if err != nil {
+			info.Status = http.StatusBadRequest
 			http.Error(w, "cannot read request", http.StatusBadRequest)
 			return
 		}
 		if len(body) > 1<<20 {
+			info.Status = http.StatusRequestEntityTooLarge
 			http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 			return
 		}
@@ -103,31 +128,93 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("X-Echo-Length", fmt.Sprint(len(body)))
-		_, _ = w.Write(body)
+		info.ResponseBytes, _ = w.Write(body)
 	default:
 		var best *compiledRoute
+		bestIndex := -1
 		for i := range h.routes {
 			route := &h.routes[i]
 			if (best == nil || len(route.path) > len(best.path)) && containsSegments(path, route.path) {
-				best = route
+				best, bestIndex = route, i
 			}
 		}
 		if best == nil && h.OnVoice != nil && isVoicePath(path) {
+			info.Route, info.Status = "语音令牌", 0
 			h.OnVoice(w, r)
+			info.Status = http.StatusBadGateway
 			return
 		}
 		if best == nil {
+			info.Route, info.Status = "未匹配", http.StatusNotFound
 			http.NotFound(w, r)
 			return
 		}
+		info.Route = fmt.Sprintf("自定义接口 #%d", bestIndex+1)
 		w.Header().Set("Content-Type", "application/json")
 		if h.OnMatch != nil {
 			h.OnMatch(best.path)
 		}
 		w.Header().Set("X-Checksum", best.checksum)
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(best.body)
+		info.ResponseBytes, _ = w.Write(best.body)
 	}
+}
+
+// diagnosticHost 隐藏可能作为域名标签出现的车架号。
+func diagnosticHost(host string) string {
+	labels := strings.Split(host, ".")
+	for i, label := range labels {
+		if len(label) != 17 {
+			continue
+		}
+		alphanumeric := true
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+				alphanumeric = false
+				break
+			}
+		}
+		if alphanumeric {
+			labels[i] = "[已隐藏]"
+		}
+	}
+	return strings.Join(labels, ".")
+}
+
+func diagnosticMethod(method string) string {
+	switch method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+		return method
+	default:
+		return "OTHER"
+	}
+}
+
+func diagnosticPeer(remote string) string {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return "-"
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return "-"
+	}
+	return ip.String()
+}
+
+// diagnosticPath 只识别固定端点，其他路径不记录，避免记录 VIN 和用户数据。
+func diagnosticPath(path string) string {
+	switch path {
+	case "/", "/ping", "/status", "/headers", "/echo":
+		return path
+	}
+	if isVoicePath(path) {
+		return "/mothership/vehicles/{VIN}/jwt_token"
+	}
+	if containsSegments(path, "/feature_configuration") {
+		return ".../feature_configuration"
+	}
+	return "其他路径"
 }
 
 func containsSegments(path, pattern string) bool {

@@ -67,8 +67,14 @@ func queryVoiceDoH(ctx context.Context, client *http.Client, endpoint, host stri
 	if err := response.Unpack(body); err != nil {
 		return nil, err
 	}
-	if !response.Header.Response || response.Header.ID != query.Header.ID || response.Header.Truncated || response.Header.RCode != dnsmessage.RCodeSuccess || len(response.Questions) != 1 || (response.Questions[0].Type != question.Type || response.Questions[0].Class != question.Class || !strings.EqualFold(response.Questions[0].Name.String(), question.Name.String())) {
-		return nil, errors.New("DoH DNS 响应无效")
+	if !response.Header.Response || response.Header.ID != query.Header.ID || response.Header.Truncated {
+		return nil, errors.New("DoH DNS 响应头无效或已截断")
+	}
+	if response.Header.RCode != dnsmessage.RCodeSuccess {
+		return nil, fmt.Errorf("DoH DNS 响应码=%s", response.Header.RCode)
+	}
+	if len(response.Questions) != 1 || response.Questions[0].Type != question.Type || response.Questions[0].Class != question.Class || !strings.EqualFold(response.Questions[0].Name.String(), question.Name.String()) {
+		return nil, errors.New("DoH DNS 响应问题不匹配")
 	}
 	var addresses []netip.Addr
 	for _, answer := range response.Answers {

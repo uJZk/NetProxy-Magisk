@@ -74,10 +74,22 @@ export function saveMitmBackup(content: string): Promise<string> {
   return saveDownload(content, "netproxy-mitm.json");
 }
 
-export function saveLog(content: string, kind: string): Promise<string> {
-  if (!["core", "service", "config", "mitm"].includes(kind))
-    throw Error("未知日志类型");
-  return saveDownload(content, `netproxy-${kind}.log`);
+export async function exportAllLogs(): Promise<string> {
+  const created = await shell(
+    "umask 077 && mkdir -p /sdcard/Download && mktemp -d /sdcard/Download/netproxy-XXXXXXXX",
+  );
+  const dir = created.out.trim();
+  if (created.code || !/^\/sdcard\/Download\/netproxy-[a-zA-Z0-9]+$/.test(dir))
+    throw Error("无法创建日志包目录");
+  const path = `${dir}/netproxy-logs.zip`;
+  try {
+    const result = await command<{ path: string }>("logs", "bundle", path);
+    if (result.path !== path) throw Error("日志包保存路径不一致");
+    return path;
+  } catch (error) {
+    await shell("rmdir " + quote(dir) + " 2>/dev/null || :");
+    throw error;
+  }
 }
 
 export type Config = { content: string; revision: string; status: string };

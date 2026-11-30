@@ -47,7 +47,8 @@ config read [--include-private] mitm
 config read module/auto_start
 config apply [--revision 版本] mitm|module/auto_start 文件
 core status|update stable|testing|switch stable|testing
-logs show|clear core|service|mitm|config`)
+logs show|clear core|service|mitm|config
+logs bundle <ZIP 路径>`)
 }
 
 func writeJSON(writer io.Writer, value any) {

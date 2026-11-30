@@ -44,6 +44,14 @@ func (c *cli) logs(_ context.Context, args []string) error {
 			return err
 		}
 		writeJSON(os.Stdout, result{Schema: 1, OK: true, Code: "logs.cleared", Message: "日志已清空", Data: map[string]string{"kind": kind}})
+	case "bundle":
+		if len(positionals) != 1 {
+			return usageError("logs bundle 需要 ZIP 输出路径")
+		}
+		if err := moduleapp.ExportLogBundle(options, positionals[0]); err != nil {
+			return err
+		}
+		writeJSON(os.Stdout, result{Schema: 1, OK: true, Code: "logs.bundled", Message: "日志包已导出", Data: map[string]string{"path": positionals[0]}})
 	case "export":
 		if len(positionals) > 0 {
 			*output = positionals[0]

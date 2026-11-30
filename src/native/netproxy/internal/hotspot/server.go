@@ -5,9 +5,12 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -36,6 +39,41 @@ func ServeReady(ctx context.Context, address string, certificate tls.Certificate
 	return serveListener(ctx, listener, certificate, handler)
 }
 
+type tlsLogWriter struct {
+	onFailure func(string)
+	fallback  io.Writer
+}
+
+func (w tlsLogWriter) Write(data []byte) (int, error) {
+	const prefix = "http: TLS handshake error from "
+	line := strings.TrimSpace(string(data))
+	if strings.HasPrefix(line, prefix) {
+		remote, reason, _ := strings.Cut(strings.TrimPrefix(line, prefix), ": ")
+		label := "其他握手错误"
+		switch {
+		case strings.Contains(reason, "unknown certificate authority"), strings.Contains(reason, "unknown ca"):
+			label = "客户端不信任证书"
+		case strings.Contains(reason, "bad certificate"), strings.Contains(reason, "certificate unknown"):
+			label = "客户端拒绝证书"
+		case strings.Contains(reason, "HTTP request to an HTTPS server"), strings.Contains(reason, "first record does not look like a TLS handshake"):
+			label = "HTTPS 端口收到非 TLS 请求"
+		case strings.Contains(reason, "unsupported versions"), strings.Contains(reason, "protocol version"):
+			label = "TLS 版本不兼容"
+		case strings.Contains(reason, "cipher suite"):
+			label = "TLS 加密套件不兼容"
+		case strings.Contains(reason, "application protocol"):
+			label = "TLS 应用协议不兼容"
+		case strings.Contains(reason, "timeout"):
+			label = "TLS 握手超时"
+		case strings.Contains(reason, "EOF"), strings.Contains(reason, "closed network connection"):
+			label = "TLS 握手期间连接关闭"
+		}
+		w.onFailure("对端=" + diagnosticPeer(remote) + " 原因=" + label)
+		return len(data), nil
+	}
+	return w.fallback.Write(data)
+}
+
 func serveListener(ctx context.Context, listener net.Listener, certificate tls.Certificate, handler http.Handler) error {
 	server := &http.Server{
 		Handler: handler,
@@ -48,6 +86,9 @@ func serveListener(ctx context.Context, listener net.Listener, certificate tls.C
 		IdleTimeout:       time.Minute,
 		MaxHeaderBytes:    16 << 10,
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}},
+	}
+	if site, ok := handler.(*Handler); ok && site.OnTLSFailure != nil {
+		server.ErrorLog = log.New(tlsLogWriter{onFailure: site.OnTLSFailure, fallback: log.Default().Writer()}, "", 0)
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.ServeTLS(listener, "", "") }()

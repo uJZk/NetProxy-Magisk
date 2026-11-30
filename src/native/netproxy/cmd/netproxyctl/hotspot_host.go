@@ -353,15 +353,40 @@ func runHotspotHostWith(ctx context.Context, options moduleapp.Options, wake <-c
 			failed(err)
 			continue
 		}
-		handler.OnMatch = func(path string) {
-			_ = logfile.AppendEntry(filepath.Join(options.LogDir, "mitm.log"), logfile.Entry{Level: "INFO", Component: "https", Event: "route.match", Result: "success", Message: path})
+		handler.OnRequest = func(info hotspot.RequestInfo) {
+			if options.LogDir == "" {
+				return
+			}
+			level, result := "INFO", "success"
+			response := fmt.Sprintf("HTTP=%d", info.Status)
+			if info.Status == 0 {
+				response = "关闭连接等待重试"
+			}
+			if info.Status >= 400 {
+				level, result = "WARN", "failed"
+			}
+			serverName := info.ServerName
+			if serverName == "" {
+				serverName = "-"
+			}
+			written := "未统计"
+			if info.ResponseBytes >= 0 {
+				written = fmt.Sprintf("%d字节", info.ResponseBytes)
+			}
+			message := fmt.Sprintf("对端=%s SNI=%s 方法=%s 协议=%s 路径=%s 匹配=%s %s 响应写入=%s 耗时=%dms", info.Peer, serverName, info.Method, info.Protocol, info.Path, info.Route, response, written, info.Duration.Milliseconds())
+			_ = logfile.AppendEntry(filepath.Join(options.LogDir, "mitm.log"), logfile.Entry{Level: level, Component: "https", Event: "request", Result: result, Message: message})
+		}
+		handler.OnTLSFailure = func(message string) {
+			if options.LogDir != "" {
+				_ = logfile.AppendEntry(filepath.Join(options.LogDir, "mitm.log"), logfile.Entry{Level: "WARN", Component: "https", Event: "tls.handshake", Result: "failed", Message: message})
+			}
 		}
 		handler.OnCarEvent = func(event, result, message string) {
 			if options.LogDir == "" {
 				return
 			}
 			level := "INFO"
-			if result != "success" {
+			if result == "failed" || result == "busy" {
 				level = "WARN"
 			}
 			_ = logfile.AppendEntry(filepath.Join(options.LogDir, "mitm.log"), logfile.Entry{Level: level, Component: "car", Event: event, Result: result, Message: message})
@@ -391,6 +416,14 @@ func runHotspotHostWith(ctx context.Context, options moduleapp.Options, wake <-c
 		siteDone := done
 		siteReady := ready
 		status("starting", "正在启动 MITM HTTPS 服务")
+		if options.LogDir != "" {
+			probe := "关闭"
+			if s.CarProbe {
+				probe = net.JoinHostPort(next.SiteIP(), "80")
+			}
+			message := fmt.Sprintf("HTTPS=%s 联网检测HTTP=%s 语音透传=%t 自定义接口=%d；监听不代表客户端网络可达", net.JoinHostPort(next.SiteIP(), "443"), probe, s.VoiceRestore, len(s.Routes))
+			_ = logfile.AppendEntry(filepath.Join(options.LogDir, "mitm.log"), logfile.Entry{Level: "INFO", Component: "mitm", Event: "site.config", Result: "starting", Message: message})
+		}
 		go func() {
 			if s.CarProbe || s.VoiceRestore {
 				siteDone <- hotspot.ServeConfiguredReady(siteCtx, net.JoinHostPort(next.SiteIP(), "443"), cert, handler, s, func() { siteReady <- struct{}{} })
