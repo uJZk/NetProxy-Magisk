@@ -15,18 +15,16 @@ const DefaultDomain = "www.aabbcc.com"
 // Settings is the single persistent configuration for the optional site.
 // The private key must never be included in an unauthenticated response or log.
 type Settings struct {
-	CarProbe      bool          `json:"car_probe"`
-	VoiceRestore  bool          `json:"voice_restore"`
-	VoiceUpstream string        `json:"voice_upstream,omitempty"`
-	TargetIP      string        `json:"target_ip,omitempty"`
-	Enabled       bool          `json:"enabled"`
-	Domain        string        `json:"domain,omitempty"`
-	Certificate   string        `json:"certificate"`
-	PrivateKey    string        `json:"private_key"`
-	Routes        []Route       `json:"routes"`
-	DNSOverrides  []DNSOverride `json:"dns_overrides,omitempty"`
-	DNSBlock      []string      `json:"dns_block,omitempty"`
-	DNSAllow      []string      `json:"dns_allow,omitempty"`
+	CarProbe     bool          `json:"car_probe"`
+	TargetIP     string        `json:"target_ip,omitempty"`
+	Enabled      bool          `json:"enabled"`
+	Domain       string        `json:"domain,omitempty"`
+	Certificate  string        `json:"certificate"`
+	PrivateKey   string        `json:"private_key"`
+	Routes       []Route       `json:"routes"`
+	DNSOverrides []DNSOverride `json:"dns_overrides,omitempty"`
+	DNSBlock     []string      `json:"dns_block,omitempty"`
+	DNSAllow     []string      `json:"dns_allow,omitempty"`
 }
 
 // DNSOverride maps one exact domain to an IPv4 address. An empty address uses

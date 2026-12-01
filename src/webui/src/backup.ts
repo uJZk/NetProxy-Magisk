@@ -5,8 +5,6 @@ export interface Site {
   enabled: boolean;
   target_ip: string;
   car_probe?: boolean;
-  voice_restore?: boolean;
-  voice_upstream?: string;
   certificate: string;
   private_key: string;
   routes: Route[];
@@ -61,8 +59,6 @@ export function importSite(
       site: {
         enabled: site.enabled,
         car_probe: optionalBoolean(site.car_probe, current.car_probe),
-        voice_restore: optionalBoolean(site.voice_restore, current.voice_restore),
-        voice_upstream: site.voice_upstream === undefined ? (current.voice_upstream ?? "") : string(site.voice_upstream),
         target_ip: string(site.target_ip ?? "192.2.0.1"),
         certificate: string(site.certificate),
         private_key: string(site.private_key),
@@ -71,7 +67,14 @@ export function importSite(
       summary: "已导入本项目 MITM 设置。",
     };
   }
-  const site = { ...current };
+  const site: Site = {
+    enabled: current.enabled,
+    target_ip: current.target_ip,
+    car_probe: current.car_probe,
+    certificate: current.certificate,
+    private_key: current.private_key,
+    routes: current.routes,
+  };
   const changed: string[] = [];
   if ("h2_site" in data) {
     const h2 = record(data.h2_site);

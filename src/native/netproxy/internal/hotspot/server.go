@@ -76,10 +76,7 @@ func (w tlsLogWriter) Write(data []byte) (int, error) {
 
 func serveListener(ctx context.Context, listener net.Listener, certificate tls.Certificate, handler http.Handler) error {
 	server := &http.Server{
-		Handler: handler,
-		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			return context.WithValue(ctx, connectionKey{}, conn)
-		},
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -112,9 +109,9 @@ func serveListener(ctx context.Context, listener net.Listener, certificate tls.C
 	}
 }
 
-// ServeConfiguredReady 将车机探测和语音透传纳入 HTTPS 站点生命周期。
+// ServeConfiguredReady 将车机联网检测纳入 HTTPS 站点生命周期。
 func ServeConfiguredReady(ctx context.Context, address string, certificate tls.Certificate, handler *Handler, settings Settings, ready func()) error {
-	if !settings.CarProbe && !settings.VoiceRestore {
+	if !settings.CarProbe {
 		return ServeReady(ctx, address, certificate, handler, ready)
 	}
 	endpoint, err := netip.ParseAddrPort(address)
@@ -124,13 +121,13 @@ func ServeConfiguredReady(ctx context.Context, address string, certificate tls.C
 	if handler == nil || len(certificate.Certificate) == 0 || certificate.PrivateKey == nil {
 		return errors.New("HTTPS 站点缺少处理器或证书")
 	}
-	return serveConfiguredReady(ctx, address, certificate, handler, settings, ready, resolveVoiceHost, (&net.Dialer{}).DialContext, net.Listen)
+	return serveConfiguredReady(ctx, address, certificate, handler, ready, net.Listen)
 }
 
-func serveConfiguredReady(ctx context.Context, address string, certificate tls.Certificate, handler *Handler, settings Settings, ready func(), resolve func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), listen func(string, string) (net.Listener, error)) error {
+func serveConfiguredReady(ctx context.Context, address string, certificate tls.Certificate, handler *Handler, ready func(), listen func(string, string) (net.Listener, error)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	return serveCarReady(ctx, address, settings, handler, resolve, dial, listen, func() (net.Listener, error) {
+	return serveCarReady(ctx, address, handler, listen, func() (net.Listener, error) {
 		return listen("tcp", address)
 	}, func(listener net.Listener) error {
 		return serveListener(ctx, listener, certificate, handler)

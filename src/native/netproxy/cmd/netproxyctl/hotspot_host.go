@@ -421,11 +421,11 @@ func runHotspotHostWith(ctx context.Context, options moduleapp.Options, wake <-c
 			if s.CarProbe {
 				probe = net.JoinHostPort(next.SiteIP(), "80")
 			}
-			message := fmt.Sprintf("HTTPS=%s 联网检测HTTP=%s 语音透传=%t 自定义接口=%d；监听不代表客户端网络可达", net.JoinHostPort(next.SiteIP(), "443"), probe, s.VoiceRestore, len(s.Routes))
+			message := fmt.Sprintf("HTTPS=%s 联网检测HTTP=%s 自定义接口=%d；监听不代表客户端网络可达", net.JoinHostPort(next.SiteIP(), "443"), probe, len(s.Routes))
 			_ = logfile.AppendEntry(filepath.Join(options.LogDir, "mitm.log"), logfile.Entry{Level: "INFO", Component: "mitm", Event: "site.config", Result: "starting", Message: message})
 		}
 		go func() {
-			if s.CarProbe || s.VoiceRestore {
+			if s.CarProbe {
 				siteDone <- hotspot.ServeConfiguredReady(siteCtx, net.JoinHostPort(next.SiteIP(), "443"), cert, handler, s, func() { siteReady <- struct{}{} })
 			} else {
 				siteDone <- deps.serve(siteCtx, net.JoinHostPort(next.SiteIP(), "443"), cert, handler, func() { siteReady <- struct{}{} })

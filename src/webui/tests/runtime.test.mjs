@@ -124,8 +124,6 @@ const current = {
   enabled: false,
   target_ip: "127.0.0.2",
   car_probe: true,
-  voice_restore: true,
-  voice_upstream: "203.0.113.5",
   certificate: "existing",
   private_key: "saved",
   routes: [{ path: "/old", json: {} }],
@@ -168,11 +166,13 @@ test("ESP32 接受嵌套 JSON、空证书对和空接口段", () => {
 });
 test("旧备份保留车机设置，新备份恢复并校验", () => {
   const legacy = { ...current };
-  delete legacy.car_probe; delete legacy.voice_restore; delete legacy.voice_upstream;
+  delete legacy.car_probe;
   const imported = importSite(JSON.stringify({ format: "netproxy-mitm", version: 1, mitm: legacy }), current).site;
   assert.equal(imported.car_probe, true);
-  assert.equal(imported.voice_restore, true);
-  assert.equal(imported.voice_upstream, "203.0.113.5");
+  const oldVoice = { ...current, voice_restore: true, voice_upstream: "203.0.113.5" };
+  assert.deepEqual(importSite(JSON.stringify({ format: "netproxy-mitm", version: 1, mitm: oldVoice }), current).site, current);
+  const oldCurrent = { ...current, voice_restore: true, voice_upstream: "203.0.113.5" };
+  assert.deepEqual(importSite("version: 1\nh2_routes: []", oldCurrent).site, { ...current, routes: [] });
   const invalid = { ...current, car_probe: "true" };
   assert.throws(() => importSite(JSON.stringify({ format: "netproxy-mitm", version: 1, mitm: invalid }), current));
 });

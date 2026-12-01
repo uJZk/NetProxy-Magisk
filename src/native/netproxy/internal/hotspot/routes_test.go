@@ -69,7 +69,7 @@ func TestRequestDiagnosticsDoNotExposeSecrets(t *testing.T) {
 	if len(entries) != 3 {
 		t.Fatalf("events %d", len(entries))
 	}
-	if entries[0].ServerName != "[已隐藏].example.test" || entries[0].Path != "/mothership/vehicles/{VIN}/jwt_token" || entries[0].Status != 404 || entries[1].Path != ".../feature_configuration" || entries[1].Route != "自定义接口 #1" || entries[1].ResponseBytes == 0 || entries[2].Route != "未匹配" {
+	if entries[0].ServerName != "[已隐藏].example.test" || entries[0].Path != "其他路径" || entries[0].Status != 404 || entries[1].Path != ".../feature_configuration" || entries[1].Route != "自定义接口 #1" || entries[1].ResponseBytes == 0 || entries[2].Route != "未匹配" {
 		t.Fatalf("unexpected diagnostics: %+v", entries)
 	}
 	for _, entry := range entries {

@@ -91,3 +91,31 @@ func TestHotspotConfigurationValidationAndRevision(t *testing.T) {
 		t.Fatalf("failed validation modified settings: %+v, %v", actual, err)
 	}
 }
+
+func TestHotspotConfigurationAcceptsLegacyVoiceFields(t *testing.T) {
+	o := newTestOptions(t.TempDir())
+	path := hotspotSettingsPath(o)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"enabled":false,"domain":"www.aabbcc.com","car_probe":true,"voice_restore":true,"voice_upstream":"old.example:443","certificate":"","private_key":"","routes":[]}`
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := ReadHotspotConfig(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(initial["content"], "voice_") || !strings.Contains(initial["content"], `"car_probe":true`) {
+		t.Fatalf("旧设置读取异常：%s", initial["content"])
+	}
+	// 旧客户端或备份仍可能提交旧字段；其他设置应正常保存。
+	candidate := `{"enabled":false,"domain":"www.aabbcc.com","car_probe":false,"voice_restore":true,"voice_upstream":"old.example:443","certificate":"","private_key":"","routes":[]}`
+	if _, err := ApplyHotspotConfig(t.Context(), o, []byte(candidate), false, initial["revision"]); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(saved), "voice_") || !strings.Contains(string(saved), `"car_probe":false`) {
+		t.Fatalf("旧字段未清理或其他设置丢失：%s, %v", saved, err)
+	}
+}

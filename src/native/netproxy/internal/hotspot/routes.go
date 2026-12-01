@@ -40,7 +40,6 @@ type Handler struct {
 	routes       []compiledRoute
 	status       func() any
 	OnMatch      func(string)
-	OnVoice      func(http.ResponseWriter, *http.Request)
 	OnCarEvent   func(event, result, message string)
 	OnRequest    func(RequestInfo)
 	OnTLSFailure func(string)
@@ -138,12 +137,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				best, bestIndex = route, i
 			}
 		}
-		if best == nil && h.OnVoice != nil && isVoicePath(path) {
-			info.Route, info.Status = "语音令牌", 0
-			h.OnVoice(w, r)
-			info.Status = http.StatusBadGateway
-			return
-		}
 		if best == nil {
 			info.Route, info.Status = "未匹配", http.StatusNotFound
 			http.NotFound(w, r)
@@ -207,9 +200,6 @@ func diagnosticPath(path string) string {
 	switch path {
 	case "/", "/ping", "/status", "/headers", "/echo":
 		return path
-	}
-	if isVoicePath(path) {
-		return "/mothership/vehicles/{VIN}/jwt_token"
 	}
 	if containsSegments(path, "/feature_configuration") {
 		return ".../feature_configuration"
