@@ -1,9 +1,13 @@
 package module
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestRawControlsUseOnlyUserConfig(t *testing.T) {
@@ -74,7 +78,7 @@ func TestSwitchCoreValidatesBeforeReplacingExecutable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for path, script := range map[string]string{o.SingBoxPath: "#!/bin/sh\nexit 0\n", slot: "#!/bin/sh\nexit 1\n"} {
+	for path, script := range map[string]string{o.SingBoxPath: "#!/bin/sh\nexit 0\n", slot: "#!/bin/sh\necho 'unsupported option' >&2\nexit 1\n"} {
 		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -87,8 +91,8 @@ func TestSwitchCoreValidatesBeforeReplacingExecutable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = SwitchCore(t.Context(), o, "stable"); err == nil {
-		t.Fatal("selected incompatible core")
+	if err = SwitchCore(t.Context(), o, "stable"); err == nil || !strings.Contains(err.Error(), "目标核心配置检查失败") || !strings.Contains(err.Error(), "unsupported option") {
+		t.Fatalf("missing configuration failure: %v", err)
 	}
 	after, err := os.Stat(o.SingBoxPath)
 	if err != nil || !os.SameFile(before, after) {
@@ -107,6 +111,46 @@ func TestSwitchCoreValidatesBeforeReplacingExecutable(t *testing.T) {
 	after, err = os.Stat(o.SingBoxPath)
 	if err != nil || !os.SameFile(selected, after) {
 		t.Fatal("verified core not selected")
+	}
+}
+
+func TestSwitchCoreTimesOutHungValidationWithoutReplacingExecutable(t *testing.T) {
+	o := StandaloneOptions(t.TempDir())
+	o.StateFile = filepath.Join(o.ModuleDir, "state", "service.json")
+	slot, _ := coreSlot(o, "testing")
+	for _, dir := range []string{filepath.Dir(o.SingBoxPath), filepath.Dir(slot), o.SingBoxDir} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, script := range map[string]string{o.SingBoxPath: "#!/bin/sh\nexit 0\n", slot: "#!/bin/sh\nexec sleep 10\n"} {
+		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, source, _ := rawPaths(o)
+	if err := os.WriteFile(source, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(o.SingBoxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	err = switchCore(t.Context(), o, "testing", 100*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "目标核心配置检查超时") {
+		t.Fatalf("missing validation timeout: %v", err)
+	}
+	if time.Since(started) > 3*time.Second {
+		t.Fatal("hung validation did not stop promptly")
+	}
+	after, err := os.Stat(o.SingBoxPath)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("active core replaced after validation timeout")
+	}
+	content, err := os.ReadFile(source)
+	if err != nil || string(content) != "{}" {
+		t.Fatalf("configuration changed after validation timeout: %s, %v", content, err)
 	}
 }
 

@@ -22,6 +22,8 @@ import (
 
 const coreReleaseAPI = "https://api.github.com/repos/uJZk/NetProxy-Magisk/releases/tags/core-"
 
+const coreSwitchValidationTimeout = 15 * time.Second
+
 var coreAssetName = regexp.MustCompile(`^sing-box-(v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?-reF1nd)-android-arm64$`)
 
 func coreSlot(o Options, channel string) (string, error) {
@@ -180,6 +182,10 @@ func UpdateCore(ctx context.Context, o Options, channel string) error {
 }
 
 func SwitchCore(ctx context.Context, o Options, channel string) error {
+	return switchCore(ctx, o, channel, coreSwitchValidationTimeout)
+}
+
+func switchCore(ctx context.Context, o Options, channel string, validationTimeout time.Duration) error {
 	slot, err := coreSlot(o, channel)
 	if err != nil {
 		return err
@@ -204,8 +210,18 @@ func SwitchCore(ctx context.Context, o Options, channel string) error {
 	candidate := o
 	candidate.SingBoxPath = slot
 	if _, err = os.Stat(source); err == nil {
-		if err = validateRawSite(ctx, candidate, source); err != nil {
-			return err
+		validationCtx, cancel := context.WithTimeout(ctx, validationTimeout)
+		err = validateRawSite(validationCtx, candidate, source)
+		validationErr := validationCtx.Err()
+		cancel()
+		if err != nil {
+			if errors.Is(validationErr, context.DeadlineExceeded) && ctx.Err() == nil {
+				return fmt.Errorf("目标核心配置检查超时（%s）: %w", validationTimeout, context.DeadlineExceeded)
+			}
+			if ctx.Err() != nil {
+				return fmt.Errorf("目标核心配置检查已取消: %w", ctx.Err())
+			}
+			return fmt.Errorf("目标核心配置检查失败: %w", err)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -230,8 +246,14 @@ func SwitchCore(ctx context.Context, o Options, channel string) error {
 	}
 	running := service.FindProcess(o.SingBoxPath, int(state.PID)) > 0
 	if running {
-		if err = StopService(ctx, o); err != nil {
-			return err
+		stopped, stopErr := stopService(o)
+		if stopErr != nil {
+			if stopped {
+				recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				defer cancel()
+				return errors.Join(stopErr, StartService(recovery, o))
+			}
+			return stopErr
 		}
 	}
 	if err = os.Rename(next, o.SingBoxPath); err == nil && running {

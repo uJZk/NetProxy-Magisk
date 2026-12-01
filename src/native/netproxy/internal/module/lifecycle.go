@@ -234,8 +234,14 @@ func startPreparedService(ctx context.Context, options Options, prepared Prepare
 
 // StopService 终止 sing-box 并清理所有可重建运行时配置。
 func StopService(_ context.Context, options Options) error {
+	_, err := stopService(options)
+	return err
+}
+
+// stopService 在确认进程正常退出并清理运行时文件后返回 true，即使状态写入失败。
+func stopService(options Options) (bool, error) {
 	if err := ensureLifecycleStateDir(options); err != nil {
-		return err
+		return false, err
 	}
 	state, stateErr := ReadServiceState(options.StateFile)
 	if stateErr != nil {
@@ -248,16 +254,16 @@ func StopService(_ context.Context, options Options) error {
 		if err := terminateService(options, pid); err != nil {
 			message := "sing-box 进程停止失败"
 			failedWriteErr := writeServiceState(options.StateFile, "failed", int64(pid), state.StartedAt, 0, message)
-			return errors.Join(fmt.Errorf("%s: %w", message, err), stateErr, stateWriteErr, failedWriteErr)
+			return false, errors.Join(fmt.Errorf("%s: %w", message, err), stateErr, stateWriteErr, failedWriteErr)
 		}
 	}
 	cleanupRuntimeFiles(options)
 	stoppedWriteErr := writeServiceState(options.StateFile, "stopped", 0, 0, 0, "")
 	if err := errors.Join(stateErr, stateWriteErr, stoppedWriteErr); err != nil {
-		return fmt.Errorf("停止 sing-box 已完成，但服务状态写入失败: %w", err)
+		return true, fmt.Errorf("停止 sing-box 已完成，但服务状态写入失败: %w", err)
 	}
 	logService(options, "INFO", "service.stop", "success", "sing-box 服务已停止")
-	return nil
+	return true, nil
 }
 
 // ReloadService 原位重载已运行实例，并等待 Service API 报告新的启动时间。

@@ -75,11 +75,25 @@ type Result struct {
 // SingBoxValidator 返回用 sing-box 校验候选配置的校验器。
 // 直通模式只加载用户的完整配置，校验时使用相同的文件组合。
 func SingBoxValidator(singBoxPath, singBoxDir string) func(context.Context, string) error {
+	return singBoxValidator(singBoxPath, singBoxDir, 15*time.Second)
+}
+
+func singBoxValidator(singBoxPath, singBoxDir string, timeout time.Duration) func(context.Context, string) error {
 	return func(ctx context.Context, candidate string) error {
-		command := exec.CommandContext(ctx, singBoxPath, "check", "-c", candidate)
+		checkCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		command := exec.CommandContext(checkCtx, singBoxPath, "check", "-c", candidate)
 		command.Dir = singBoxDir
+		// 子进程继承输出管道时，限制主进程退出后等待管道关闭的时间。
+		command.WaitDelay = time.Second
 		output, err := command.CombinedOutput()
 		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("sing-box 配置检查中断: %w: %s", ctx.Err(), strings.TrimSpace(string(output)))
+			}
+			if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("sing-box 配置检查超时: %w: %s", context.DeadlineExceeded, strings.TrimSpace(string(output)))
+			}
 			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(output)))
 		}
 		return nil

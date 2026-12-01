@@ -140,9 +140,8 @@ func changeRaw(ctx context.Context, o Options, change func(RawSettings, string) 
 	}
 	stopped := false
 	if err == nil && running {
-		err = StopService(ctx, o)
+		stopped, err = stopService(o)
 		if err == nil {
-			stopped = true
 			err = StartService(ctx, o)
 		}
 	}
@@ -150,6 +149,7 @@ func changeRaw(ctx context.Context, o Options, change func(RawSettings, string) 
 		_ = worker.Wake(workerOptions(o))
 		return nil
 	}
+	var restoreErr error
 	for _, s := range old {
 		var restore error
 		if s.exists {
@@ -160,9 +160,12 @@ func changeRaw(ctx context.Context, o Options, change func(RawSettings, string) 
 				restore = nil
 			}
 		}
-		err = errors.Join(err, restore)
+		restoreErr = errors.Join(restoreErr, restore)
 	}
-	if stopped {
+	err = errors.Join(err, restoreErr)
+	if stopped && restoreErr != nil {
+		err = errors.Join(err, errors.New("恢复原配置失败，未重新启动服务"))
+	} else if stopped {
 		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
 		err = errors.Join(err, StartService(recovery, o))

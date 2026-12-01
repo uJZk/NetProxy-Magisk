@@ -15,6 +15,7 @@
 完整配置直通的实现、验证及待办见 [维护记录](docs/maintenance/passthrough.md)。
 热点 HTTPS 站点的实现、验证及待办见 [热点站点维护记录](docs/maintenance/hotspot-site.md)。
 日志与 A2UI 改造的实现、验证及待办见 [日志与界面维护记录](docs/maintenance/logging-a2ui.md)。
+核心切换、配置校验和 WebUI 错误恢复的实现与待办见 [核心切换维护记录](docs/maintenance/core-switch-recovery.md)。
 
 ## 项目边界
 

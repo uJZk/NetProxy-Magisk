@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { A2UISurface, useMessageProcessor } from "a2ui-vue";
 import { command, exportAllLogs, submitFile, type Config } from "./control";
 import Mitm from "./Mitm.vue";
@@ -15,6 +15,8 @@ const busy = ref(false),
   errorMessage = ref(""),
   autoRevision = ref(""),
   rawLoaded = ref(false);
+const configNeedsRetry = computed(() => current.value === "sing-box 配置" && !busy.value && (!rawLoaded.value || !serviceLoaded.value || !autoRevision.value));
+let activeOperations = 0;
 const logKind = ref("core"),
   logText = ref("");
 const channel = ref("stable"),
@@ -54,6 +56,7 @@ function editInterval(value: string) {
 }
 
 async function run(fn: () => Promise<void>) {
+  activeOperations++;
   busy.value = true;
   message.value = "";
   errorMessage.value = "";
@@ -63,7 +66,8 @@ async function run(fn: () => Promise<void>) {
   } catch (e) {
     errorMessage.value = e instanceof Error ? e.message : String(e);
   } finally {
-    busy.value = false;
+    activeOperations--;
+    busy.value = activeOperations > 0;
   }
 }
 async function refresh() {
@@ -214,17 +218,23 @@ function updateChrome() {
     { id: "title", component: "Text", text: current.value || "NetProxy", variant: "h1" },
   ]);
   renderPage(statusSurface, [
-    { id: "root", component: "Column", children: [...(errorMessage.value ? ["error"] : []), ...(message.value ? ["message"] : [])] },
+    { id: "root", component: "Column", children: [...(busy.value ? ["busy"] : []), ...(errorMessage.value ? ["error"] : []), ...(message.value ? ["message"] : []), ...(configNeedsRetry.value ? ["retry-refresh"] : [])] },
+    ...(busy.value ? [textNode("busy", "正在处理，请稍候…")] : []),
     ...(errorMessage.value ? [textNode("error", errorMessage.value)] : []),
     ...(message.value ? [textNode("message", message.value)] : []),
+    ...(configNeedsRetry.value ? actionNodes("retry-refresh", "重试读取配置") : []),
   ]);
 }
-watch([current, errorMessage, message], updateChrome, { immediate: true });
+watch([current, busy, errorMessage, message, configNeedsRetry], updateChrome, { immediate: true });
 const fileInput = ref<HTMLInputElement | null>(null);
 const unsubscribePages = processor.onEvent(({ message: event, resolve }) => {
   const surface = event.action.surfaceId, action = event.action.name;
   if (surface === headerSurface && action === "back") {
     current.value = ""; message.value = ""; void run(refresh); resolve([]); return;
+  }
+  if (surface === statusSurface && action === "retry-refresh") {
+    if (!busy.value) void run(refresh);
+    resolve([]); return;
   }
   if (surface !== configSurface && surface !== logsSurface) return;
   if (busy.value) { resolve([]); return; }
@@ -287,7 +297,7 @@ onMounted(() => run(refresh));
 <template>
   <main>
     <header><A2UISurface :surface-id="headerSurface" /></header>
-    <div v-if="errorMessage || message" :class="{ 'form-error': errorMessage }" role="status">
+    <div v-if="busy || errorMessage || message || configNeedsRetry" :class="{ 'form-error': errorMessage }" role="status">
       <A2UISurface :surface-id="statusSurface" />
     </div>
     <A2UISurface v-if="!current" :surface-id="menuSurface" />

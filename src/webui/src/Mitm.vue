@@ -30,8 +30,19 @@ const fileInput = ref<HTMLInputElement | null>(null);
 let syncingModel = false;
 let modelSubscriptions: Array<{ unsubscribe(): void }> = [];
 function renderSurface() {
-  const children = ["status", "error", "save-error", "enabled", "target", "certificate", "private-key", "routes-heading", "routes-note"];
+  if (!revision.value) {
+    processor.processMessages([{ version: "v0.9", updateComponents: { surfaceId, components: [
+      { id: "root", component: "Column", children: ["busy", "error", "retry-read"] },
+      { id: "busy", component: "Text", text: busy.value ? "正在处理，请稍候…" : "" },
+      { id: "error", component: "Text", text: errorMessage.value },
+      { id: "retry-read", component: "Button", child: "retry-read-text", action: { event: { name: "retry-read" } } },
+      { id: "retry-read-text", component: "Text", text: "重试读取设置" },
+    ] } }]);
+    return;
+  }
+  const children = ["busy", "status", "error", "save-error", "enabled", "target", "certificate", "private-key", "routes-heading", "routes-note"];
   const components: Array<{ id: string; component: string; [key: string]: unknown }> = [
+    { id: "busy", component: "Text", text: busy.value ? "正在处理，请稍候…" : "" },
     { id: "status", component: "Text", text: listenerStatus.value },
     { id: "error", component: "Text", text: errorMessage.value },
     { id: "save-error", component: "Text", text: saveError.value },
@@ -100,7 +111,9 @@ function syncModel(s: Site) {
 }
 const unsubscribeActions = processor.onEvent(({ message: event, resolve }) => {
   if (event.action.surfaceId !== surfaceId) return;
+  if (busy.value) { resolve([]); return; }
   switch (event.action.name) {
+    case "retry-read": void run(read); break;
     case "add-route":
       if (rows.value.length < 8) rows.value.push({ path: "", body: "{}" });
       syncModel(site.value); renderSurface(); break;
@@ -114,14 +127,16 @@ const unsubscribeActions = processor.onEvent(({ message: event, resolve }) => {
   }
   resolve([]);
 });
-watch([listenerStatus, errorMessage, saveError, message], () => {
+watch([busy, listenerStatus, errorMessage, saveError, message], () => {
   processor.processMessages([{ version: "v0.9", updateComponents: { surfaceId, components: [
+    { id: "busy", component: "Text", text: busy.value ? "正在处理，请稍候…" : "" },
     { id: "status", component: "Text", text: listenerStatus.value },
     { id: "error", component: "Text", text: errorMessage.value },
     { id: "save-error", component: "Text", text: saveError.value },
     { id: "message", component: "Text", text: message.value },
   ] } }]);
 });
+watch(revision, renderSurface);
 
 function fill(s: Site) {
   site.value = s;
@@ -291,7 +306,7 @@ onMounted(() => {
 </script>
 <template>
   <section class="mitm-settings">
-    <fieldset :disabled="busy || !revision">
+    <fieldset :disabled="busy">
       <A2UISurface :surface-id="surfaceId" />
       <input ref="fileInput" type="file" hidden @change="importFile" />
     </fieldset>
