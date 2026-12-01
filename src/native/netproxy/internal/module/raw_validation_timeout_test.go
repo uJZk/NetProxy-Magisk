@@ -11,6 +11,7 @@ import (
 
 func TestImportTimeoutRestoresConfigAndReleasesLifecycleLock(t *testing.T) {
 	o := StandaloneOptions(t.TempDir())
+	o.StateFile = filepath.Join(o.ModuleDir, "state", "service.json")
 	if err := os.MkdirAll(o.SingBoxDir, 0700); err != nil {
 		t.Fatal(err)
 	}
