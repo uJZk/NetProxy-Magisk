@@ -7,7 +7,7 @@
     "dev": "vite",
     "check": "vue-tsc --noEmit && node --test tests/*.test.mjs",
     "build": "npm run check && vite build && node scripts/check-build.mjs",
-    "test:browser": "node tests/material-browser.mjs",
+    "test:browser": "node tests/material-browser.mjs && node tests/panel-browser.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

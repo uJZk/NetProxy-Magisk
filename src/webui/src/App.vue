@@ -9,6 +9,9 @@ const panel = ref(""),
   rawURL = ref(""),
   interval = ref("0"),
   auto = ref(false);
+const panelStatus = ref<"loading" | "ready" | "empty" | "error">("loading"),
+  panelError = ref("");
+let panelRequestVersion = 0;
 const running = ref(false),
   serviceLoaded = ref(false);
 const busy = ref(false),
@@ -89,7 +92,25 @@ async function run(fn: () => Promise<void | string>, target?: string, pageScope 
     busy.value = activeOperations > 0;
   }
 }
+async function refreshPanel() {
+  const version = ++panelRequestVersion;
+  panel.value = "";
+  panelStatus.value = "loading";
+  panelError.value = "";
+  try {
+    const result = await command<{ url: string }>("config", "raw", "panel");
+    if (version !== panelRequestVersion) return;
+    panel.value = result.url || "";
+    panelStatus.value = panel.value ? "ready" : "empty";
+  } catch (error) {
+    if (version !== panelRequestVersion) return;
+    panelError.value = error instanceof Error ? error.message : String(error);
+    panelStatus.value = "error";
+  }
+}
 async function refresh() {
+  // 面板地址独立读取，服务状态或其他配置失败时仍可展示真实状态。
+  void refreshPanel();
   const status = await command<{ pid?: number }>("service", "status");
   running.value = Boolean(status.pid);
   serviceLoaded.value = true;
@@ -103,7 +124,6 @@ async function refresh() {
   const conf = await command<Config>("config", "read", "module/auto_start");
   autoRevision.value = conf.revision;
   auto.value = JSON.parse(conf.content).auto_start;
-  panel.value = (await command<{ url: string }>("config", "raw", "panel")).url;
 }
 async function logs() {
   const data = await command<{ content: string }>(
@@ -132,23 +152,31 @@ const menuSurface = "navigation";
 const catalogId = "https://a2ui.org/specification/v0_9/basic_catalog.json";
 processor.processMessages([{ version: "v0.9", createSurface: { surfaceId: menuSurface, catalogId } }]);
 function updateMenu() {
+  const panelHint = panelStatus.value === "loading" ? "正在读取面板地址…"
+    : panelStatus.value === "empty" ? "配置中没有可用的面板地址"
+    : panelStatus.value === "error" ? `读取面板地址失败：${panelError.value}` : "";
   const components: Record<string, unknown>[] = [
-    { id: "root", component: "Column", children: names.map((_, index) => `menu-${index}`) },
+    { id: "root", component: "Column", children: names.flatMap((_, index) => index === 1
+      ? [`menu-${index}`, ...(panelHint ? ["panel-hint"] : []), ...(panelStatus.value === "error" ? ["panel-retry"] : [])]
+      : [`menu-${index}`]) },
   ];
   names.forEach((name, index) => {
     const id = `menu-${index}`;
-    if (name === "sing-box 面板" && !panel.value) {
-      components.push({ id, component: "Text", text: "sing-box 面板 · 配置中没有面板地址" });
-    } else {
-      components.push({ id, component: "Button", child: `${id}-text`, variant: "borderless", action: { event: { name: "open", context: { name } } } });
-      components.push({ id: `${id}-text`, component: "Text", text: name });
-    }
+    components.push({ id, component: "Button", child: `${id}-text`, variant: "borderless", disabled: name === "sing-box 面板" && !panel.value, action: { event: { name: "open", context: { name } } } });
+    components.push({ id: `${id}-text`, component: "Text", text: name });
   });
+  if (panelHint) components.push({ id: "panel-hint", component: "Text", text: panelHint, variant: "caption" });
+  if (panelStatus.value === "error") {
+    components.push({ id: "panel-retry", component: "Button", child: "panel-retry-text", variant: "borderless", action: { event: { name: "retry-panel" } } });
+    components.push({ id: "panel-retry-text", component: "Text", text: "重试读取面板地址" });
+  }
   processor.processMessages([{ version: "v0.9", updateComponents: { surfaceId: menuSurface, components: components as Array<{ component: string }> } }]);
 }
-watch(panel, updateMenu, { immediate: true });
+watch([panel, panelStatus, panelError], updateMenu, { immediate: true });
 const unsubscribeMenu = processor.onEvent(({ message: event, resolve }) => {
-  if (event.action.surfaceId !== menuSurface || event.action.name !== "open") return;
+  if (event.action.surfaceId !== menuSurface) return;
+  if (event.action.name === "retry-panel") { void refreshPanel(); resolve([]); return; }
+  if (event.action.name !== "open") return;
   open(String(event.action.context.name));
   resolve([]);
 });

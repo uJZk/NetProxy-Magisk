@@ -348,6 +348,29 @@ try {
     assert.ok(await input.evaluate(element => element.scrollTop) > 0, `${label} 无法在框内滚动`);
   }
 
+  // JSON 响应单独限制为视口高度的三分之二，视口变化时更新上限。
+  await page.getByRole('button', { name: '添加接口' }).click();
+  const response = page.getByLabel('JSON 响应');
+  await response.fill(JSON.stringify({ lines: Array.from({ length: 100 }, (_, index) => `line-${index}`) }, null, 2));
+  for (const height of [568, 420]) {
+    await page.setViewportSize({ width: 320, height });
+    await page.waitForFunction(element => element.scrollHeight > element.clientHeight, await response.elementHandle());
+    const dimensions = await response.evaluate(element => ({
+      height: element.getBoundingClientRect().height,
+      boxHeight: element.closest('.v-field').getBoundingClientRect().height,
+      max: window.innerHeight * 2 / 3,
+      overflow: getComputedStyle(element).overflowY,
+    }));
+    assert.ok(dimensions.height <= dimensions.max + 2 && dimensions.boxHeight <= dimensions.max + 2, 'JSON 响应高度超过视口的三分之二');
+    assert.match(dimensions.overflow, /auto|scroll/);
+    await response.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    assert.ok(await response.evaluate(element => element.scrollTop) > 0, 'JSON 响应无法在框内滚动');
+    if (screenshotDir && height === 568) {
+      await response.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(screenshotDir, 'mitm-json-response-320.png') });
+    }
+  }
+
   // 页面读取错误应显示在页眉之前，恢复后仍能重试。
   await page.evaluate(() => { window.__mock.failMitmRead = true; });
   await page.getByRole('button', { name: /返回/ }).click();
