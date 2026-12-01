@@ -6,7 +6,9 @@ const quote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`
 // KernelSU 使用 javascript: URL 传递输出，百分号转义可能破坏回调脚本。
 // 在经过桥接前编码两个输出流。
 export function bridgeShell(command: string, tempTemplate: string): string {
-  return `umask 077
+  // KernelSU 的 shell 会在命令后追加采集退出码的语句，不能在外层 shell 执行 exit。
+  return `(
+umask 077
 netproxy_dir=$(mktemp -d ${quote(tempTemplate)} 2>/dev/null) || exit 125
 trap 'rm -rf "$netproxy_dir" >/dev/null 2>&1' EXIT
 (
@@ -20,7 +22,8 @@ tr -d '\\r\\n' <"$netproxy_dir/out64" || exit 125
 printf '\\nERR:'
 tr -d '\\r\\n' <"$netproxy_dir/err64" || exit 125
 printf '\\n'
-exit "$netproxy_status"`
+exit "$netproxy_status"
+)`
 }
 
 function decodeBase64(value: string): string {

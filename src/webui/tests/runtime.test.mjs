@@ -34,6 +34,27 @@ test("核心切换通过安全桥接保留失败输出和退出码", t => {
   assert.deepEqual(readdirSync(dir), ["core"]);
 });
 
+test("KernelSU 外层 shell 能继续读取桥接命令的成功和失败状态", t => {
+  const dir = mkdtempSync(join(tmpdir(), "netproxy-libsu-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const code of [0, 7]) {
+    const payload = JSON.stringify({ schema: 1, ok: code === 0, code: "test.result", message: "测试结果" });
+    const command = `printf '%s' '${payload}'; exit ${code}`;
+    // 模拟 libsu 在用户命令之后追加结束标记和前一条命令的退出码。
+    const input = `${bridgeShell(command, join(dir, "tmp.XXXXXXXX"))}\nprintf 'LIBSU_RESULT:%s\\n' "$?"\n`;
+    const result = spawnSync("sh", [], { input, encoding: "utf8" });
+    assert.equal(result.status, 0);
+    assert.equal(result.stderr, "");
+    const match = result.stdout.match(/\nLIBSU_RESULT:(\d+)\n$/);
+    assert.ok(match, "桥接结束后外层 shell 应继续执行");
+    assert.equal(Number(match[1]), code);
+    const decoded = decodeBridgeResult({ out: result.stdout.slice(0, match.index + 1), err: "", code: Number(match[1]) });
+    assert.equal(decoded.out, payload);
+    assert.equal(decodeCtlResult(decoded).ok, code === 0);
+  }
+  assert.deepEqual(readdirSync(dir), []);
+});
+
 test("命令传输中断时提示结果未知且不伪报成功", () => {
   for (const out of ["", "NETPROXY_BRIDGE_V1\nOUT:////\nERR:*", "NETPROXY_BRIDGE_V1\nOUT:QQ=="]) {
     const result = decodeBridgeResult({ out, err: "", code: 0 });
